@@ -12,19 +12,31 @@ pub fn parse_git_root(stdout: &[u8]) -> Option<String> {
     if root.is_empty() { None } else { Some(root) }
 }
 
-/// Skips wrapper programs (e.g. "sudo") in the skip set.
-pub fn extract_program(cmd: &[&str], skip: &HashSet<String>) -> Option<String> {
+/// Returns (program, args) for the given argv.
+///
+/// program is the basename of the first token whose basename is not in
+/// skip. args is every token following the program, verbatim.
+pub fn extract_program_and_args(
+    cmd: &[&str],
+    skip: &HashSet<String>,
+) -> (Option<String>, Vec<String>) {
+    let mut program: Option<String> = None;
+    let mut args: Vec<String> = Vec::new();
     for token in cmd {
-        let basename = token.rsplit('/').next().unwrap_or(token);
-        if basename.is_empty() {
-            continue;
+        if program.is_none() {
+            let basename = token.rsplit('/').next().unwrap_or(token);
+            if basename.is_empty() {
+                continue;
+            }
+            if skip.contains(basename) {
+                continue;
+            }
+            program = Some(basename.to_string());
+        } else {
+            args.push((*token).to_string());
         }
-        if skip.contains(basename) {
-            continue;
-        }
-        return Some(basename.to_string());
     }
-    None
+    (program, args)
 }
 
 pub fn tilde_path(path: &str, home: &str) -> String {
@@ -64,20 +76,44 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_program() {
+    fn test_extract_program_and_args() {
         let no_skip = HashSet::new();
-        assert_eq!(extract_program(&["nvim", "src/main.rs"], &no_skip), Some("nvim".into()));
-        assert_eq!(extract_program(&["/usr/bin/nvim"], &no_skip), Some("nvim".into()));
-        assert_eq!(extract_program(&["cargo", "build", "--release"], &no_skip), Some("cargo".into()));
-        assert_eq!(extract_program(&[], &no_skip), None);
+        assert_eq!(
+            extract_program_and_args(&["nvim", "src/main.rs"], &no_skip),
+            (Some("nvim".into()), vec!["src/main.rs".to_string()]),
+        );
+        assert_eq!(
+            extract_program_and_args(&["/usr/bin/nvim"], &no_skip),
+            (Some("nvim".into()), Vec::<String>::new()),
+        );
+        assert_eq!(
+            extract_program_and_args(&["cargo", "build", "--release"], &no_skip),
+            (
+                Some("cargo".into()),
+                vec!["build".to_string(), "--release".to_string()],
+            ),
+        );
+        assert_eq!(
+            extract_program_and_args(&[], &no_skip),
+            (None, Vec::<String>::new()),
+        );
     }
 
     #[test]
-    fn test_extract_program_skips_wrappers() {
+    fn test_extract_program_and_args_skips_wrappers() {
         let skip: HashSet<String> = ["sudo".to_string()].into();
-        assert_eq!(extract_program(&["sudo", "nvim", "file.rs"], &skip), Some("nvim".into()));
-        assert_eq!(extract_program(&["/usr/bin/sudo", "/usr/bin/nvim"], &skip), Some("nvim".into()));
-        assert_eq!(extract_program(&["sudo"], &skip), None);
+        assert_eq!(
+            extract_program_and_args(&["sudo", "nvim", "file.rs"], &skip),
+            (Some("nvim".into()), vec!["file.rs".to_string()]),
+        );
+        assert_eq!(
+            extract_program_and_args(&["/usr/bin/sudo", "/usr/bin/nvim"], &skip),
+            (Some("nvim".into()), Vec::<String>::new()),
+        );
+        assert_eq!(
+            extract_program_and_args(&["sudo"], &skip),
+            (None, Vec::<String>::new()),
+        );
     }
 
     #[test]

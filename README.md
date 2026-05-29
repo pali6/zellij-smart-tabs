@@ -129,6 +129,8 @@ These are [Nerd Font](https://www.nerdfonts.com/) icons. Make sure your terminal
 | `short_git_root` | String or undefined | Last component of the git repository root path |
 | `git_root` | String or undefined | Full path to the git repository root |
 | `program` | String or undefined | Currently running program (e.g., `nvim`, `claude`, `opencode`) |
+| `args` | List of String | Arguments of the running program in their original order. To drop flags you might want to use `{{ args \| reject('startingwith', '-') \| list }}`. |
+| `title` | String | Pane title as reported by Zellij: either the terminal title set by the running program or Zellij's default (`Pane #N`). |
 | `status` | String | Pane activity status (freeform, set via pipe). Defaults: `idle`, `running`, `pending`, `done`, `error`. |
 
 All variables are also available scoped to specific panes:

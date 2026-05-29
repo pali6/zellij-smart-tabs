@@ -16,6 +16,10 @@ pub struct PaneState {
     pub raw_cwd: Option<String>,
     pub raw_git_root: Option<String>,
     pub program: Option<String>,
+    /// Arguments to the program (all tokens following it)
+    pub args: Vec<String>,
+    /// Pane title as reported by Zellij
+    pub title: String,
     /// Set when the pane is a command pane (started with `zellij run`).
     /// When set, `program` comes from this and we skip polling `get_pane_running_command`.
     pub terminal_command: Option<String>,
@@ -216,6 +220,8 @@ mod tests {
                 raw_cwd: None,
                 raw_git_root: None,
                 program: Some("nvim".into()),
+                args: Vec::new(),
+                title: String::new(),
                 terminal_command: None,
                 running_command: None,
                 status: DEFAULT_STATUS.to_string(),
@@ -235,6 +241,8 @@ mod tests {
                 raw_cwd: None,
                 raw_git_root: None,
                 program: None,
+                args: Vec::new(),
+                title: String::new(),
                 terminal_command: None,
                 running_command: None,
                 status: DEFAULT_STATUS.to_string(),
@@ -261,6 +269,8 @@ mod tests {
             raw_cwd: None,
             raw_git_root: None,
             program: None,
+            args: Vec::new(),
+            title: String::new(),
             terminal_command: None,
             running_command: None,
             status: DEFAULT_STATUS.to_string(),

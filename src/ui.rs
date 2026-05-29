@@ -138,6 +138,8 @@ fn render_panes(rows: usize, cols: usize, tab_store: &TabStore, pane_store: &Pan
         "CWD",
         "Git Root",
         "Program",
+        "Args",
+        "Title",
         "Terminal Cmd",
         "Running Cmd",
         "Status",
@@ -150,6 +152,11 @@ fn render_panes(rows: usize, cols: usize, tab_store: &TabStore, pane_store: &Pan
         for p in &panes {
             let id = p.pane_id.to_string();
             let pos = p.position.to_string();
+            let args_str = if p.args.is_empty() {
+                "-".to_string()
+            } else {
+                p.args.join(" ")
+            };
             table = table.add_row(vec![
                 id.as_str(),
                 tab_idx.as_str(),
@@ -157,6 +164,8 @@ fn render_panes(rows: usize, cols: usize, tab_store: &TabStore, pane_store: &Pan
                 nonempty(p.short_dir.as_deref().unwrap_or("-")),
                 nonempty(p.short_git_root.as_deref().unwrap_or("-")),
                 nonempty(p.program.as_deref().unwrap_or("-")),
+                nonempty(args_str.as_str()),
+                nonempty(if p.title.is_empty() { "-" } else { &p.title }),
                 nonempty(p.terminal_command.as_deref().unwrap_or("-")),
                 nonempty(p.running_command.as_deref().unwrap_or("-")),
                 nonempty(p.status.as_str()),
@@ -184,6 +193,12 @@ fn render_help(rows: usize, cols: usize, scroll: usize, config: &Config) {
         "  {{ short_git_root }}  Last component of git root",
     ));
     lines.push(Text::new("  {{ program }}         Running program name"));
+    lines.push(Text::new(
+        "  {{ args }}            Args of running program (list)",
+    ));
+    lines.push(Text::new(
+        "  {{ title }}           Pane title",
+    ));
     lines.push(Text::new(" "));
     lines.push(Text::new("Pane-scoped access:").dim_all());
     lines.push(Text::new("  {{ pane.last.program }}         Last pane"));

@@ -16,7 +16,7 @@ use host::ZellijHost;
 
 use log::{debug, error, warn};
 use tab_state::{PaneState, PaneStore, TabStore};
-use utils::{extract_program, parse_git_root};
+use utils::{extract_program_and_args, parse_git_root};
 
 const CTX_PANE_ID: &str = "pane_id";
 const CTX_COMMAND_TYPE: &str = "command_type";
@@ -166,6 +166,8 @@ impl ZellijSmartTabsPlugin {
                 "git_root": p.git_root,
                 "short_git_root": p.short_git_root,
                 "program": p.program,
+                "args": p.args,
+                "title": p.title,
                 "status": status,
             })
         };
@@ -282,16 +284,20 @@ impl ZellijSmartTabsPlugin {
                 // For command panes, terminal_command is the definitive program source.
                 // For regular terminal panes, program is polled via get_pane_running_command in the timer.
                 let is_command_pane = pane.terminal_command.is_some();
-                let program = if is_command_pane {
+                let (program, args) = if is_command_pane {
                     let tokens: Vec<&str> = pane
                         .terminal_command
                         .as_deref()
                         .map(|s| s.split_whitespace().collect())
                         .unwrap_or_default();
-                    self.substitute_program(extract_program(&tokens, &self.config().skip_programs))
+                    let (raw_program, args) =
+                        extract_program_and_args(&tokens, &self.config().skip_programs);
+                    (self.substitute_program(raw_program), args)
                 } else {
-                    None
+                    (None, Vec::new())
                 };
+
+                let title = pane.title.clone();
 
                 if let Some(existing) = self.pane_store.panes.get_mut(&pane.id) {
                     let mut changed = false;
@@ -309,6 +315,14 @@ impl ZellijSmartTabsPlugin {
                     }
                     if is_command_pane && existing.program != program {
                         existing.program = program;
+                        changed = true;
+                    }
+                    if is_command_pane && existing.args != args {
+                        existing.args = args;
+                        changed = true;
+                    }
+                    if existing.title != title {
+                        existing.title = title;
                         changed = true;
                     }
                     // Apply on_focus when both tab and pane are focused (one-shot: take clears it)
@@ -336,6 +350,8 @@ impl ZellijSmartTabsPlugin {
                             raw_cwd: None,
                             raw_git_root: None,
                             program,
+                            args,
+                            title,
                             terminal_command: pane.terminal_command.clone(),
                             running_command: None,
                             status: tab_state::DEFAULT_STATUS.to_string(),
@@ -475,10 +491,13 @@ impl ZellijSmartTabsPlugin {
         for pane_id in pane_ids {
             let raw_cmd = self.host.get_pane_running_command(pane_id).ok();
             let running_command = raw_cmd.as_ref().map(|cmd| cmd.join(" "));
-            let raw_program = raw_cmd.and_then(|cmd| {
-                let tokens: Vec<&str> = cmd.iter().map(|s| s.as_str()).collect();
-                extract_program(&tokens, &self.config().skip_programs)
-            });
+            let (raw_program, new_args) = match raw_cmd {
+                Some(cmd) => {
+                    let tokens: Vec<&str> = cmd.iter().map(|s| s.as_str()).collect();
+                    extract_program_and_args(&tokens, &self.config().skip_programs)
+                }
+                None => (None, Vec::new()),
+            };
             let new_program = self.substitute_program(raw_program);
             if let Some(pane) = self.pane_store.panes.get_mut(&pane_id) {
                 pane.running_command = running_command;
@@ -486,6 +505,11 @@ impl ZellijSmartTabsPlugin {
                     debug!(pane_id = pane_id, program = format!("{:?}", new_program).as_str(); "program changed");
                     changed_tabs.insert(pane.tab_id);
                     pane.program = new_program;
+                }
+                if pane.args != new_args {
+                    debug!(pane_id = pane_id, args = format!("{:?}", new_args).as_str(); "args changed");
+                    changed_tabs.insert(pane.tab_id);
+                    pane.args = new_args;
                 }
             }
 
@@ -1411,5 +1435,87 @@ mod tests {
             assert_eq!(pane.raw_cwd.as_deref(), Some(case.expected_raw_cwd), "{}: raw_cwd", case.label);
             assert_eq!(pane.short_dir.as_deref(), Some(case.expected_short_dir), "{}: short_dir", case.label);
         }
+    }
+
+    #[test]
+    fn test_pane_title_exposed_to_template_and_triggers_rename() {
+        let mut mock = MockZellijHost::new();
+        mock.expect_set_timeout().returning(|_| ());
+        // first pane rename will hide pane title because it is the default
+        mock.expect_rename_tab()
+            .with(eq(1u64), eq("my-project".to_string()))
+            .times(1)
+            .returning(|_, _| ());
+        // second pane rename will show the title
+        mock.expect_rename_tab()
+            .with(eq(1u64), eq("my-project [main.rs (~/my-project/src) - Nvim]".to_string()))
+            .times(1)
+            .returning(|_, _| ());
+        mock.expect_run_command().returning(|_, _, _, _| ());
+
+        let mut cfg = default_config();
+        // hide default pane titles, show others in [ ]
+        cfg.insert(
+            "format".into(),
+            "{{ short_dir }}{% if title and not (title is startingwith(\"Pane #\")) %} [{{ title }}]{% endif %}".into(),
+        );
+        let mut plugin = make_plugin(mock);
+        plugin.config = Some(Config::from_map(&cfg));
+        plugin.permissions_granted = true;
+
+        plugin.handle_event(Event::TabUpdate(vec![tab_info(1, 0, "Tab #1")]));
+
+        let mut pane = pane_info(10, 0, 0);
+        pane.title = "Pane #1".into();
+        plugin.handle_event(Event::PaneUpdate(pane_manifest(vec![(0, vec![pane])])));
+        plugin.handle_event(Event::CwdChanged(
+            PaneId::Terminal(10),
+            std::path::PathBuf::from("/home/user/my-project"),
+            vec![],
+        ));
+        plugin.flush_pending_renames();
+
+        let mut pane = pane_info(10, 0, 0);
+        pane.title = "main.rs (~/my-project/src) - Nvim".into();
+        plugin.handle_event(Event::PaneUpdate(pane_manifest(vec![(0, vec![pane])])));
+        plugin.flush_pending_renames();
+    }
+
+    #[test]
+    fn test_command_args() {
+        let mut mock = MockZellijHost::new();
+        mock.expect_set_timeout().returning(|_| ());
+        mock.expect_rename_tab()
+            .with(eq(1u64), eq("my-project nano src/main.rs".to_string()))
+            .times(1)
+            .returning(|_, _| ());
+        mock.expect_run_command().returning(|_, _, _, _| ());
+
+        let mut cfg = default_config();
+        cfg.insert(
+            "format".into(),
+            "{{ short_dir }} {{ program }}{% if args %} {{ (args | reject('startingwith', '-') | list) | first }}{% endif %}".into(),
+        );
+        let mut plugin = make_plugin(mock);
+        plugin.config = Some(Config::from_map(&cfg));
+        plugin.permissions_granted = true;
+
+        plugin.handle_event(Event::TabUpdate(vec![tab_info(1, 0, "Tab #1")]));
+
+        let mut pane = pane_info(10, 0, 0);
+        pane.terminal_command = Some("nano --noplugin src/main.rs".into());
+        plugin.handle_event(Event::PaneUpdate(pane_manifest(vec![(0, vec![pane])])));
+        plugin.handle_event(Event::CwdChanged(
+            PaneId::Terminal(10),
+            std::path::PathBuf::from("/home/user/my-project"),
+            vec![],
+        ));
+        plugin.flush_pending_renames();
+
+        let pane = plugin.pane_store.panes.get(&10).unwrap();
+        assert_eq!(
+            pane.args,
+            vec!["--noplugin".to_string(), "src/main.rs".to_string()]
+        );
     }
 }
